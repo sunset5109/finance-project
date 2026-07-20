@@ -24,6 +24,18 @@ def simulate_contagion(
     ``a_ij = 1`` is charged loss ``a_ij * l_ij`` at step ``k + 1`` (not
     retroactively at ``k``).
 
+    **Absorption.** Once ``tau^i`` is recorded, bank ``i``'s reserve is
+    **frozen at its realized default value** ``X_{tau^i}^i`` (the Euler
+    state at first crossing, which may be slightly negative due to
+    discrete overshoot) for all later times. We do **not** clamp to 0:
+    freezing the hitting state keeps the path continuous at ``tau^i``,
+    preserves overshoot information, and matches absorbing Brownian
+    motion stopped at the discrete hitting point. Defaulted banks no
+    longer receive drift, diffusion, or further contagion marks.
+
+    The time loop is required for path-dependent defaults; updates at
+    each step remain vectorized over banks (no Python loop over ``i``).
+
     Parameters
     ----------
     A, L :
@@ -37,7 +49,8 @@ def simulate_contagion(
     Returns
     -------
     paths : ndarray, shape (n_steps + 1, N)
-        Reserve trajectories including time 0.
+        Reserve trajectories including time 0. Defaulted banks are flat
+        after ``tau^i``.
     default_times : ndarray, shape (N,)
         First default time ``tau^i`` for each bank; ``np.inf`` if solvent.
     default_counts : ndarray, shape (n_steps + 1,)
@@ -85,8 +98,9 @@ def simulate_contagion(
     d_w = rng.normal(loc=0.0, scale=np.sqrt(dt), size=(n_steps, n))
 
     for k in range(n_steps):
-        # Vectorized over banks: drift + diffusion - lagged contagion losses.
-        paths[k + 1] = paths[k] + mu_arr * dt + sigma_arr * d_w[k] - pending_loss
+        # Vectorized over banks: only solvent names evolve; defaulted are absorbed.
+        proposed = paths[k] + mu_arr * dt + sigma_arr * d_w[k] - pending_loss
+        paths[k + 1] = np.where(solvent, proposed, paths[k])
 
         newly_defaulted = solvent & (paths[k + 1] <= 0.0)
         if newly_defaulted.any():

@@ -26,6 +26,10 @@ def simulate_reserves(
     The jump / default term is currently forced to zero. Contagion losses
     will be added in a later step.
 
+    This helper does **not** detect defaults or absorb paths. For
+    first-passage defaults with post-default absorption (frozen at the
+    hitting state), use ``simulate_contagion`` in ``contagion.default``.
+
     Parameters
     ----------
     A, L :

@@ -83,15 +83,58 @@ def test_complete_graph_default_triggers_visible_contagion_losses():
         # Contagion is applied at the next step only.
         np.testing.assert_allclose(paths_c[k], paths_0[k], atol=1e-12)
         observed_extra_drop = paths_0[k + 1] - paths_c[k + 1]
-        np.testing.assert_allclose(observed_extra_drop, expected_loss, atol=1e-12)
+        # Defaulted names are absorbed in paths_c, so compare only solvent banks.
+        solvent_at_k = ~defaulted_at_k
+        np.testing.assert_allclose(
+            observed_extra_drop[solvent_at_k],
+            expected_loss[solvent_at_k],
+            atol=1e-12,
+        )
 
-        counterparties = expected_loss > 0
+        counterparties = solvent_at_k & (expected_loss > 0)
         assert counterparties.any(), "expected contagion losses on neighbors"
         assert np.all(paths_c[k + 1, counterparties] < paths_0[k + 1, counterparties])
         found = True
         break
 
     assert found, "no seeded path produced a default with a following timestep"
+
+
+def test_defaulted_reserves_are_absorbed_and_never_recover():
+    """Once tau^i is hit, X^i is frozen at the default value for all later t."""
+    a = complete_graph(N)
+    l = np.full((N, N), 0.35, dtype=float)
+    np.fill_diagonal(l, 0.0)
+    mu = np.full(N, -0.05)
+    sigma = np.full(N, 0.9)
+    x0 = np.full(N, 0.15)
+
+    found = False
+    for seed in range(500):
+        paths, tau, _ = simulate_contagion(a, l, mu, sigma, x0, DT, T, seed=seed)
+        if not np.isfinite(tau).any():
+            continue
+
+        for i, t_def in enumerate(tau):
+            if not np.isfinite(t_def):
+                continue
+            step = int(round(t_def / DT))
+            assert paths[step, i] <= 0.0
+            # Frozen at the realized crossing value (may be < 0 from overshoot).
+            frozen_value = paths[step, i]
+            np.testing.assert_allclose(
+                paths[step:, i],
+                frozen_value,
+                atol=0.0,
+                rtol=0.0,
+                err_msg=f"bank {i} drifted after default at t={t_def}",
+            )
+            assert np.all(paths[step:, i] <= 0.0)
+            assert not np.any(paths[step + 1 :, i] > 0.0)
+        found = True
+        break
+
+    assert found, "no seeded path produced a default to test absorption"
 
 
 def test_no_contagion_matches_pure_diffusion_when_no_defaults():
